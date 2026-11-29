@@ -83,17 +83,50 @@ class TelegramIntegrationTest {
             "BMW",null,null,null,2000000L,null,null,Instant.now());
         ingestion.ingest(profile,List.of(listing));
         assertEquals("TELEGRAM",jdbc.queryForObject("SELECT channel FROM notification_outbox",String.class));
-        doThrow(new TelegramApi.Failure("TELEGRAM_429",60)).when(api).send(anyString(),anyString());
+        doThrow(new TelegramApi.Failure("TELEGRAM_429",60)).when(api).sendCard(anyString(),anyString(),anyString(),any(URI.class));
         assertEquals(0,dispatcher.dispatch());
         assertEquals(1,jdbc.queryForObject("SELECT attempts FROM notification_outbox",Integer.class));
         assertEquals("PENDING",jdbc.queryForObject("SELECT status FROM notification_outbox",String.class));
-        assertEquals(0,dispatcher.dispatch());verify(api,times(1)).send(anyString(),anyString());
+        assertEquals(0,dispatcher.dispatch());verify(api,times(1)).sendCard(anyString(),anyString(),anyString(),any(URI.class));
         jdbc.update("UPDATE notification_outbox SET next_attempt_at=?",Instant.EPOCH.toString());
-        doNothing().when(api).send(anyString(),anyString());
+        doNothing().when(api).sendCard(anyString(),anyString(),anyString(),any(URI.class));
         assertEquals(1,dispatcher.dispatch());
         assertEquals(0,dispatcher.dispatch());
         assertEquals("DELIVERED",jdbc.queryForObject("SELECT status FROM notification_outbox",String.class));
     }
+    @Test void oldMatchDoesNotSendAfterTighteningMileageAndRequeuesWhenItMatchesAgain() {
+        settings.set("telegram_token", "123456:abcdefghijklmnopqrstuvwxyz0123456789");
+        settings.set("telegram_owner", "100");
+        var criteria = new SearchCriteria(null, null, null, null, null, null, 70000, null);
+        var profile = profiles.create(new CreateSearchProfileCommand("A < B & C", criteria, Set.of(SourceType.AUTO_RU)));
+        var listing = new CarListing(SourceType.AUTO_RU, "12345", URI.create("https://auto.ru/cars/12345"),
+            "Ford <Focus>", "Ford", "Focus", 2019, 1290000L, 51000, "Самара", Instant.now());
+        ingestion.ingest(profile, List.of(listing));
+        var strict = new SearchCriteria(null, null, null, null, null, null, 50000, null);
+        profiles.update(profile.id(), new CreateSearchProfileCommand(profile.name(), strict, profile.sources()));
+
+        assertEquals(0, dispatcher.dispatch());
+        assertEquals("SKIPPED", jdbc.queryForObject("SELECT status FROM notification_outbox", String.class));
+        verify(api, never()).sendCard(anyString(), anyString(), anyString(), any(URI.class));
+
+        var relaxed = profiles.update(profile.id(), new CreateSearchProfileCommand(profile.name(), criteria, profile.sources()));
+        ingestion.ingest(relaxed, List.of(listing));
+        assertEquals(1, dispatcher.dispatch());
+        verify(api).sendCard(eq("100"),
+            argThat(html -> html.contains("Ford &lt;Focus&gt;") && html.contains("A &lt; B &amp; C") && html.contains("Самара")),
+            eq("Открыть объявление ↗"), eq(listing.url()));
+        assertEquals(1, count("notification_outbox"));
+    }
+
+    @Test void ownerTestUsesTheSameCardPresentation() {
+        assertThrows(IllegalArgumentException.class, dispatcher::sendTest);
+        settings.set("telegram_owner", "100");
+        dispatcher.sendTest();
+        verify(api).sendCard(eq("100"),
+            argThat(html -> html.contains("<b>Тест AutoWatcher</b>") && html.contains("Это пример карточки")),
+            eq("Открыть Авто.ру ↗"), eq(SourceType.AUTO_RU.searchPage()));
+    }
+
     @Test void sourceConfigurationPersistsAndRejectsOtherHosts() {
         var p=profiles.create(new CreateSearchProfileCommand("x",new SearchCriteria(null,null,null,null,null,null,null,null),Set.of(SourceType.AVITO)));
         monitoring.save(p.id(),new ProfileMonitoringService.Configuration(300,true,"https://www.avito.ru/rossiya/avtomobili?p=1",null,null));

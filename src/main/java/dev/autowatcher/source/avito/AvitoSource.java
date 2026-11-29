@@ -19,6 +19,7 @@ public class AvitoSource implements ListingSource {
         PublicPageClient.validateHost(url);
         if(!url.getHost().endsWith("avito.ru"))
             throw new SourceException("INVALID_SOURCE_URL: неверная площадка");
-        return parser.parse(client.get(url),url,type());
+        var page = client.get(url);
+        return parser.parse(page.html(), page.url(), type());
     }
 }

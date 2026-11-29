@@ -43,7 +43,6 @@ public class ListingIngestionService {
                 INSERT INTO profile_listings(profile_id,listing_id,first_matched_at) VALUES(?,?,?)
                 ON CONFLICT(profile_id,listing_id) DO NOTHING
                 """, profile.id().toString(), id.toString(), now);
-            if (firstMatch == 0) log.info("Уведомление пропущено: повторное совпадение профиль={} карточка={}", profile.id(),id);
             if (firstMatch == 1) {
                 queued += jdbc.update("""
                     INSERT INTO notification_outbox(id,profile_id,listing_id,channel,status,next_attempt_at)
@@ -51,6 +50,14 @@ public class ListingIngestionService {
                     ON CONFLICT(profile_id,listing_id,channel) DO NOTHING
                     """, UUID.randomUUID().toString(), profile.id().toString(), id.toString(),
                     listing.source() == dev.autowatcher.search.domain.SourceType.FAKE ? "TEST" : "TELEGRAM", now);
+            } else {
+                int requeued = jdbc.update("""
+                    UPDATE notification_outbox SET status='PENDING',attempts=0,next_attempt_at=?,error_code=NULL
+                    WHERE profile_id=? AND listing_id=? AND status='SKIPPED'
+                    """, now, profile.id().toString(), id.toString());
+                queued += requeued;
+                if (requeued == 0)
+                    log.info("Уведомление пропущено: повторное совпадение профиль={} карточка={}", profile.id(), id);
             }
         }
         return queued;

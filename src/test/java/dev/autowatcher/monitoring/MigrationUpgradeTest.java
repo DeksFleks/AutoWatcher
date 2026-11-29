@@ -19,7 +19,7 @@ class MigrationUpgradeTest {
                 """);
         }
         var flyway=Flyway.configure().dataSource(url,null,null).load();
-        assertEquals(1,flyway.migrate().migrationsExecuted);
+        assertEquals(2,flyway.migrate().migrationsExecuted);
         flyway.validate();
         try(var connection=DriverManager.getConnection(url);var statement=connection.createStatement();
                 var rows=statement.executeQuery("SELECT name FROM search_profiles WHERE id='existing'")) {

@@ -47,6 +47,10 @@ public class SettingsController {
     public void retention(@RequestBody Retention value) { settings.setRetention(value.days()); }
     @GetMapping("/profiles/{id}/monitoring")
     public ProfileMonitoringService.Configuration config(@PathVariable UUID id) { return monitoring.get(id); }
+    @GetMapping("/profiles/{id}/source-links")
+    public Map<dev.autowatcher.search.domain.SourceType, java.net.URI> sourceLinks(@PathVariable UUID id) {
+        return monitoring.sourceLinks(id);
+    }
     @PutMapping("/profiles/{id}/monitoring")
     public ProfileMonitoringService.Configuration config(@PathVariable UUID id,
             @RequestBody ProfileMonitoringService.Configuration value) { return monitoring.save(id,value); }

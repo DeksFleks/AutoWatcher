@@ -7,6 +7,7 @@ import dev.autowatcher.search.application.*;
 import dev.autowatcher.search.domain.*;
 import dev.autowatcher.source.fake.FakeListingSource;
 import dev.autowatcher.source.api.SourceQuery;
+import dev.autowatcher.source.http.PublicPageClient;
 import java.net.URI;
 import java.nio.file.Path;
 import java.sql.DriverManager;
@@ -53,6 +54,8 @@ class MonitoringCycleTest {
         var runs = monitoring.check(profile.id());
         assertEquals(1, runs.size());
         assertEquals("SUCCEEDED", runs.getFirst().status());
+        assertEquals(2, runs.getFirst().pagesRead());
+        assertEquals(4, runs.getFirst().listingsSeen());
         assertEquals(4, count("listings")); // two fake pages were consumed
         assertEquals(1, countWhere("listing_matches", "result='MATCH'"));
         assertEquals(1, countWhere("listing_matches", "result='UNKNOWN'"));
@@ -80,7 +83,7 @@ class MonitoringCycleTest {
             assertTrue(result.next());
             assertEquals(1, result.getInt(1));
         }
-        assertEquals(3, jdbc.queryForObject(
+        assertEquals(4, jdbc.queryForObject(
             "SELECT COUNT(*) FROM flyway_schema_history WHERE success=1 AND type='SQL'", Integer.class));
 
         retention.compactBefore(Instant.now());
@@ -98,12 +101,13 @@ class MonitoringCycleTest {
     @Test void currentAutoRuMarkupReachesSqliteAndOutboxWithoutDuplicates() {
         var profile=profiles.create(new CreateSearchProfileCommand("Ford",new SearchCriteria(
             "Ford","Focus",2013,2013,600000L,700000L,220000,"Москва"),Set.of(SourceType.AUTO_RU)));
-        org.mockito.Mockito.when(publicPages.get(org.mockito.ArgumentMatchers.any())).thenReturn("""
+        org.mockito.Mockito.when(publicPages.get(org.mockito.ArgumentMatchers.any())).thenAnswer(call ->
+            new PublicPageClient.Page(call.getArgument(0), """
             <div data-seo="listing-item"><a class="ListingItemTitle__link"
             href="/cars/used/sale/ford/focus/1234567890-abcd/">Ford Focus III, 2013, 216 151 км</a>
             <div class="ListingItemUniversalPrice__title-vqOQR">695 000 ₽</div>
             <span class="MetroListPlace__regionName">Москва</span></div>
-            """);
+            """));
         assertEquals("SUCCEEDED",monitoring.check(profile.id()).getFirst().status());
         monitoring.check(profile.id());
         assertEquals(1,count("listings"));
@@ -126,6 +130,48 @@ class MonitoringCycleTest {
         configuration.save(profile.id(),new ProfileMonitoringService.Configuration(300,false,null,
             "https://auto.ru/cars/bmw/m3/used/",null));
         assertEquals("https://auto.ru/cars/bmw/m3/used/",configuration.searchUrl(profile.id(),SourceType.AUTO_RU).toString());
+    }
+
+    @Test void currentMileageLimitReclassifiesPreviouslyMatchedRows() {
+        var profile = profile();
+        monitoring.check(profile.id());
+        profiles.update(profile.id(), new CreateSearchProfileCommand("BMW до 50 000", new SearchCriteria(
+            "BMW", "5 Series", null, null, null, null, 50000, null), profile.sources()));
+
+        var matches = queries.results(profile.id(), dev.autowatcher.listing.domain.MatchResult.MATCH);
+        assertEquals(1, matches.size());
+        assertEquals("bmw-expensive", matches.getFirst().get("external_id"));
+        assertEquals(40000, matches.getFirst().get("mileage"));
+        assertEquals(3, queries.results(profile.id(), dev.autowatcher.listing.domain.MatchResult.NO_MATCH).size());
+    }
+
+    @Test void autoRuReadsSecondPageKeepsSearchAndReportsPartialIfThirdPageIsBlocked() {
+        var profile = profiles.create(new CreateSearchProfileCommand("Ford", new SearchCriteria(
+            "Ford", "Focus", null, null, null, null, 50000, null), Set.of(SourceType.AUTO_RU)));
+        URI first = URI.create("https://auto.ru/cars/ford/focus/all/?sort=fresh_relevance_1-desc");
+        URI second = URI.create(first + "&page=2");
+        URI third = URI.create(first + "&page=3");
+        configuration.save(profile.id(), new ProfileMonitoringService.Configuration(300, false, null, first.toString(), null));
+        org.mockito.Mockito.when(publicPages.get(first)).thenReturn(new PublicPageClient.Page(first, """
+            <div data-seo="listing-item"><a class="ListingItemTitle__link"
+                href="/cars/used/sale/ford/focus/1234567890-abcd/">Ford Focus, 2021 49 900 км</a></div>
+            <div class="ListingPagination__pages"><a href="?page=2">2</a><a href="?page=3">3</a></div>
+            """));
+        org.mockito.Mockito.when(publicPages.get(second)).thenReturn(new PublicPageClient.Page(second, """
+            <div data-seo="listing-item"><a class="ListingItemTitle__link"
+                href="/cars/used/sale/ford/focus/1234567891-abcd/">Ford Focus, 2020 50 001 км</a></div>
+            <a rel="next" href="?page=3">Дальше</a>
+            """));
+        org.mockito.Mockito.when(publicPages.get(third))
+            .thenThrow(new dev.autowatcher.source.api.SourceException("RATE_LIMITED: HTTP 429"));
+
+        var run = monitoring.check(profile.id()).getFirst();
+        assertEquals("PARTIAL", run.status());
+        assertEquals(2, run.pagesRead());
+        assertEquals(2, run.listingsSeen());
+        assertEquals(1, run.notificationsQueued());
+        assertEquals(1, queries.results(profile.id(), dev.autowatcher.listing.domain.MatchResult.MATCH).size());
+        assertEquals(1, count("notification_outbox"));
     }
 
     @Test void ingestionRollsBackListingMatchAndOutboxTogether() {
@@ -171,7 +217,7 @@ class MonitoringCycleTest {
         var runs = monitoring.check(profile.id());
         assertEquals("FAILED", runs.getFirst().status());
         assertNotNull(runs.getFirst().finishedAt());
-        org.mockito.Mockito.verify(publicPages).get(URI.create("https://www.avito.ru/rossiya/avtomobili"));
+        org.mockito.Mockito.verify(publicPages).get(URI.create("https://www.avito.ru/rossiya/avtomobili?q=bmw+5+series"));
         assertEquals(0, count("notification_outbox"));
     }
 

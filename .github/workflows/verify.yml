@@ -40,15 +40,6 @@ jobs:
           path: |
             target/live-source-probe.json
             target/live-probe-application.log
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Browser integration tests
-        shell: bash
-        run: |
-          npm install --no-save playwright@1.62.1
-          npx playwright install chromium --with-deps
-          node .github/scripts/browser-smoke.cjs
       - name: Build Windows app with bundled Java
         if: runner.os == 'Windows'
         shell: pwsh
@@ -63,6 +54,20 @@ jobs:
         with:
           name: AutoWatcher-Windows-x64
           path: target/AutoWatcher-Windows-x64.zip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser integration tests
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          npm install --no-save playwright@1.62.1
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            npx playwright install chromium --only-shell --with-deps
+          else
+            npx playwright install chromium --only-shell
+          fi
+          node .github/scripts/browser-smoke.cjs
       - name: Upload browser diagnostics
         if: always()
         uses: actions/upload-artifact@v4

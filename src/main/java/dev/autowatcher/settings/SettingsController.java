@@ -38,6 +38,8 @@ public class SettingsController {
     public Map<String,Object> token(@RequestBody Token value) { return telegram.configure(value.token()); }
     @PostMapping("/settings/telegram/pair")
     public Map<String,Object> pair() { return telegram.pair(); }
+    @PostMapping("/settings/telegram/test")
+    public void testNotification() { dispatcher.sendTest(); }
     @DeleteMapping("/settings/telegram")
     public void disconnect() { settings.disconnectTelegram(); }
     public record Retention(int days) {}
@@ -45,6 +47,10 @@ public class SettingsController {
     public void retention(@RequestBody Retention value) { settings.setRetention(value.days()); }
     @GetMapping("/profiles/{id}/monitoring")
     public ProfileMonitoringService.Configuration config(@PathVariable UUID id) { return monitoring.get(id); }
+    @GetMapping("/profiles/{id}/source-links")
+    public Map<dev.autowatcher.search.domain.SourceType, java.net.URI> sourceLinks(@PathVariable UUID id) {
+        return monitoring.sourceLinks(id);
+    }
     @PutMapping("/profiles/{id}/monitoring")
     public ProfileMonitoringService.Configuration config(@PathVariable UUID id,
             @RequestBody ProfileMonitoringService.Configuration value) { return monitoring.save(id,value); }

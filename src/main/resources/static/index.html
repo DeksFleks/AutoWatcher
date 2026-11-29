@@ -1,44 +1,183 @@
 <!doctype html>
 <html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AutoWatcher — мониторинг автомобилей</title><link rel="stylesheet" href="/app.css">
-<script src="/app.js" defer></script></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101119">
+  <title>AutoWatcher — мониторинг автомобилей</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
 <body>
-<aside><a class="brand" href="/">AW<span>AutoWatcher<small>Твой следующий автомобиль</small></span></a>
-<nav aria-label="Разделы"><button data-tab="profiles" class="active">Фильтры поиска</button><button data-tab="results">Объявления</button><button data-tab="history">История проверок</button><button data-tab="settings">Настройки</button></nav>
-<div class="local"><span class="dot"></span> Работает на твоём компьютере<small>Настройки и история хранятся локально</small></div></aside>
+<svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="icon-radar" viewBox="0 0 24 24"><path d="M20.5 9a9 9 0 1 1-5.5-5.5M16 12a4 4 0 1 1-4-4m0 4 8-8"/><circle cx="12" cy="12" r="1"/></symbol>
+  <symbol id="icon-sliders" viewBox="0 0 24 24"><path d="M5 4v7m0 4v5m7-16v3m0 4v9m7-16v10m0 4v2M2 11h6m1-4h6m1 7h6"/></symbol>
+  <symbol id="icon-car" viewBox="0 0 24 24"><path d="m5 11 1.5-4a2 2 0 0 1 1.9-1.3h7.2A2 2 0 0 1 17.5 7l1.5 4M5 11h14m-12 4h1m8 0h1M4 18v2m16-2v2"/><path d="M4 18h16a1 1 0 0 0 1-1v-3a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v3a1 1 0 0 0 1 1Z"/></symbol>
+  <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7m2-5v5l3 2"/></symbol>
+  <symbol id="icon-settings" viewBox="0 0 24 24"><path d="m10 3-1 3-3 1-2.5 3 2 2-1 3 3 3 3-1 2 3 4-1 1-3 3-1v-4l-3-1-1-3-4-1-2 3"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="icon-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+  <symbol id="icon-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-7 4 14 3-7h5"/></symbol>
+  <symbol id="icon-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></symbol>
+  <symbol id="icon-telegram" viewBox="0 0 24 24"><path d="m3 11 17-7-3 16-5-4-3 3-.5-6L17 7 6.5 12 3 11Z"/></symbol>
+  <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+  <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m4 16-1 5 5-1L20 8l-4-4L4 16ZM14 6l4 4"/></symbol>
+  <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6m4-6v6"/></symbol>
+  <symbol id="icon-play" viewBox="0 0 24 24"><path d="m9 5 11 7-11 7V5Z"/></symbol>
+</svg>
+<aside class="sidebar">
+  <a class="brand" href="/" aria-label="AutoWatcher">
+    <span class="brand-mark"><svg class="icon"><use href="#icon-radar"/></svg></span>
+    <span>Auto<span class="brand-accent">Watcher</span></span>
+  </a>
+  <nav aria-label="Разделы">
+    <button type="button" data-tab="profiles" aria-current="page"><svg class="icon"><use href="#icon-sliders"/></svg>Фильтры поиска</button>
+    <button type="button" data-tab="results"><svg class="icon"><use href="#icon-car"/></svg>Объявления</button>
+    <button type="button" data-tab="history"><svg class="icon"><use href="#icon-history"/></svg>История проверок</button>
+    <button type="button" data-tab="settings"><svg class="icon"><use href="#icon-settings"/></svg>Настройки</button>
+  </nav>
+  <a class="sidebar-health" href="/actuator/health" target="_blank" rel="noreferrer">
+    <span class="status-dot"></span><span>Состояние приложения</span><svg class="icon"><use href="#icon-arrow"/></svg>
+  </a>
+</aside>
 <main>
-<header><div><p class="eyebrow">ТВОЙ ЛИЧНЫЙ АВТОПОИСК</p><h1 id="page-title">Фильтры поиска</h1><p id="subtitle">Сохрани критерии. AutoWatcher проверит новые объявления.</p></div><span id="connection" class="badge">Подключение…</span></header>
-<div id="notice" role="status" aria-live="polite" hidden></div>
-<section id="profiles" class="panel">
-<div class="section-heading"><h2>Мои фильтры <span id="profile-count"></span></h2><button id="new-profile" class="primary">+ Новый фильтр</button></div>
-<div id="profile-list" class="profile-grid"></div>
-<div id="empty-profiles" class="empty" hidden><h3>Начни с первого фильтра</h3><p>Выбери автомобиль, бюджет и площадки. Ссылку на поиск можно скопировать из браузера.</p></div>
-<form id="profile-form" class="card editor" hidden>
-<h2 id="editor-title">Новый фильтр</h2><input type="hidden" name="id">
-<div class="form-grid">
-<label class="wide">Название<input name="name" maxlength="100" required placeholder="BMW до 3 млн"></label>
-<label>Марка<input name="brand" placeholder="BMW"></label><label>Модель<input name="model" placeholder="5 Series"></label>
-<label>Год от<input name="yearFrom" type="number" min="1950" max="2100"></label><label>Год до<input name="yearTo" type="number" min="1950" max="2100"></label>
-<label>Цена от, ₽<input name="priceFrom" type="number" min="0" step="1"></label><label>Цена до, ₽<input name="priceTo" type="number" min="0" step="1"></label>
-<label>Пробег до, км<input name="mileageTo" type="number" min="0"></label><label>Регион<input name="region" placeholder="Москва"></label>
-<fieldset class="wide"><legend>Площадки</legend><label class="inline"><input name="source" type="checkbox" value="AVITO"> Авито</label><label class="inline"><input name="source" type="checkbox" value="AUTO_RU"> Авто.ру</label><label id="fake-option" class="inline" hidden><input name="source" type="checkbox" value="FAKE"> Демо-источник</label></fieldset>
-<label class="wide">Ссылка поиска на Авито (необязательно)<input name="avitoUrl" type="url" placeholder="https://www.avito.ru/…"></label>
-<label class="wide">Ссылка поиска на Авто.ру (необязательно)<input name="autoRuUrl" type="url" placeholder="https://auto.ru/…"></label>
-<label>Интервал, минут<input name="intervalMinutes" type="number" min="1" max="1440" value="5" required></label>
-<label class="inline"><input name="scheduled" type="checkbox"> Проверять автоматически</label>
-</div><p class="muted">Без ссылки используется общая выдача площадки; свои ссылки помогут сузить поиск. Если площадка не отдаёт нужный параметр, результат будет «Недостаточно данных». Проверка доступа или изменение страницы появятся в истории.</p>
-<div class="actions"><button class="primary" type="submit">Сохранить фильтр</button><button type="button" id="cancel-edit">Отмена</button></div>
-</form></section>
-<section id="results" class="panel" hidden><div class="section-heading"><label>Фильтр<select id="results-profile"></select></label><button id="check-selected" class="primary">Проверить сейчас</button></div><div id="result-list"></div></section>
-<section id="history" class="panel" hidden><div class="section-heading"><label>Фильтр<select id="history-profile"></select></label><button id="refresh-history">Обновить</button></div><div id="run-list"></div><h2>Уведомления</h2><p class="muted">Новые совпадения попадают в Telegram после привязки бота. Демо-уведомления остаются локальными.</p><button id="retry-notifications">Повторить неудачные отправки</button><div id="outbox-list"></div></section>
-<section id="settings" class="panel" hidden>
-<div class="card settings-card"><span class="badge">TELEGRAM</span><h2>Новые объявления в твоём чате</h2><p>Создай бота через @BotFather, сохрани его токен и отправь боту команду привязки. Только привязанный владелец сможет управлять фильтрами.</p>
-<p id="telegram-status"></p><form id="telegram-form"><label>Токен бота<input name="token" type="password" autocomplete="new-password" required placeholder="123456789:…"></label><button class="primary" type="submit">Подключить бота</button></form>
-<div class="actions"><button id="pair-again">Новая команда привязки</button><button id="disconnect-telegram">Отключить</button></div>
-<div id="pairing" hidden><p>Отправь своему боту эту команду в личном чате. Она действует 10 минут:</p><code id="pair-command"></code><button id="copy-pair">Скопировать</button></div></div>
-<div class="card settings-card"><h2>Хранение данных</h2><p>Детали старых объявлений очищаются автоматически. Идентификаторы сохраняются, чтобы не присылать одно объявление повторно.</p><form id="retention-form"><label>Хранить детали, дней<input name="days" type="number" min="1" max="3650" required value="30"></label><button type="submit">Сохранить</button></form></div>
-<div class="card settings-card"><h2>Как работает поиск</h2><p>Приложение читает доступные публичные страницы выбранных площадок. Автоматическая проверка может быть ограничена правилами сайта, CAPTCHA или изменением разметки. Такие ошибки видны в истории; приложение не обходит ограничения.</p><p>При закрытии браузера мониторинг продолжает работать. Выход — через значок AutoWatcher в системном трее или Ctrl+C в консоли.</p></div>
-</section>
-<footer>AutoWatcher · Локальный мониторинг · <a href="/actuator/health" target="_blank" rel="noreferrer">Состояние приложения</a></footer>
-</main></body></html>
+  <header id="page-header" class="page-header hero">
+    <div class="page-intro">
+      <h1 id="page-title">Фильтры поиска</h1>
+      <p id="subtitle">Сохраняй критерии и получай новые совпадения в Telegram.</p>
+    </div>
+    <span id="connection" class="connection"><span class="status-dot"></span><span id="connection-label">Подключение…</span></span>
+  </header>
+
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+  <section id="profiles" class="panel" aria-labelledby="profiles-heading">
+    <dl class="metrics">
+      <div class="metric"><span class="metric-icon"><svg class="icon"><use href="#icon-layers"/></svg></span><div><dt>Фильтры</dt><dd id="profile-count">—</dd></div></div>
+      <div class="metric"><span class="metric-icon green"><svg class="icon"><use href="#icon-pulse"/></svg></span><div><dt>Активные</dt><dd id="active-count">—</dd></div></div>
+      <div class="metric"><span class="metric-icon blue"><svg class="icon"><use href="#icon-target"/></svg></span><div><dt>Площадки в фильтрах</dt><dd id="source-count">—</dd></div></div>
+    </dl>
+
+    <div class="section-heading"><h2 id="profiles-heading">Мои фильтры</h2><button id="new-profile" class="primary" type="button">+ Новый фильтр</button></div>
+    <div id="profile-list" class="profile-grid"></div>
+    <div id="empty-profiles" class="empty" hidden>
+      <span class="metric-icon"><svg class="icon"><use href="#icon-sliders"/></svg></span>
+      <h3>Создай первый фильтр</h3>
+      <p>Укажи марку, бюджет, пробег и площадки, которые хочешь проверять.</p>
+    </div>
+
+    <form id="profile-form" class="card editor" hidden>
+      <h2 id="editor-title">Новый фильтр</h2>
+      <input type="hidden" name="id">
+      <div class="form-grid">
+        <label class="wide">Название<input name="name" maxlength="100" required placeholder="Ford до 50 000 км"></label>
+        <label>Марка<input name="brand" placeholder="Ford"></label>
+        <label>Модель<input name="model" placeholder="Focus"></label>
+        <label>Год от<input name="yearFrom" type="number" min="1950" max="2100"></label>
+        <label>Год до<input name="yearTo" type="number" min="1950" max="2100"></label>
+        <label>Цена от, ₽<input name="priceFrom" type="number" min="0" step="1"></label>
+        <label>Цена до, ₽<input name="priceTo" type="number" min="0" step="1"></label>
+        <label>Пробег до, км<input name="mileageTo" type="number" min="0"></label>
+        <label>Регион<input name="region" placeholder="Самара"></label>
+        <fieldset class="wide">
+          <legend>Площадки</legend>
+          <div class="source-options">
+            <label class="source-option"><input name="source" type="checkbox" value="AVITO">Авито</label>
+            <label class="source-option"><input name="source" type="checkbox" value="AUTO_RU">Авто.ру</label>
+            <label class="source-option"><input name="source" type="checkbox" value="DROM">Дром</label>
+            <label class="source-option"><input name="source" type="checkbox" value="AVTOMIR">Автомир</label>
+            <label class="source-option"><input name="source" type="checkbox" value="TTS">ТТС</label>
+            <label class="source-option"><input name="source" type="checkbox" value="MAJOR">Major Expert</label>
+            <label class="source-option"><input name="source" type="checkbox" value="BORISHOF">БорисХоф</label>
+            <label class="source-option"><input name="source" type="checkbox" value="MAXIMUM">Максимум</label>
+            <label id="fake-option" class="source-option" hidden><input name="source" type="checkbox" value="FAKE">Демо-источник</label>
+          </div>
+        </fieldset>
+        <details class="wide search-overrides">
+          <summary>Свои ссылки поиска</summary>
+          <div class="form-grid">
+            <label>Авито<input name="avitoUrl" type="url" placeholder="https://www.avito.ru/…"></label>
+            <label>Авто.ру<input name="autoRuUrl" type="url" placeholder="https://auto.ru/…"></label>
+          </div>
+        </details>
+        <label>Интервал, минут<input name="intervalMinutes" type="number" min="1" max="1440" step="any" value="5" required></label>
+        <label class="checkbox"><input name="scheduled" type="checkbox">Проверять автоматически</label>
+      </div>
+      <div class="actions"><button class="primary" type="submit">Сохранить фильтр</button><button type="button" id="cancel-edit">Отмена</button></div>
+    </form>
+  </section>
+
+  <section id="results" class="panel" aria-label="Объявления" hidden>
+    <div class="toolbar card">
+      <label>Фильтр<select id="results-profile"></select></label>
+      <label>Показывать<select id="results-status">
+        <option value="MATCH">Только подходящие</option>
+        <option value="UNKNOWN">Недостаточно данных</option>
+        <option value="NO_MATCH">Не подходят</option>
+        <option value="">Все проверенные</option>
+      </select></label>
+      <button id="check-selected" class="primary" type="button">Проверить сейчас</button>
+    </div>
+    <div id="result-list" class="result-list"></div>
+  </section>
+
+  <section id="history" class="panel" aria-label="История проверок" hidden>
+    <div class="toolbar card">
+      <label>Фильтр<select id="history-profile"></select></label>
+      <button id="refresh-history" type="button">Обновить</button>
+    </div>
+    <div id="manual-search" class="card manual-search" hidden>
+      <div><h2>Открыть поиск на площадке</h2><p>При ограничении доступа выдачу можно открыть вручную.</p></div>
+      <div id="source-links" class="source-links"></div>
+    </div>
+    <div class="section-heading"><h2>Проверки по площадкам</h2></div>
+    <div id="run-list"></div>
+    <div class="section-heading"><h2>Уведомления</h2><button id="retry-notifications" type="button">Повторить неудачные</button></div>
+    <div id="outbox-list"></div>
+  </section>
+
+  <section id="settings" class="panel" aria-label="Настройки" hidden>
+    <div class="settings-grid">
+      <div class="card settings-card">
+        <span class="metric-icon blue"><svg class="icon"><use href="#icon-telegram"/></svg></span>
+        <h2>Новые объявления в твоём чате</h2>
+        <p>Создай бота через @BotFather. Вставь токен и отправь боту команду привязки в личном чате.</p>
+        <div id="telegram-status" class="telegram-status">Подключение…</div>
+        <form id="telegram-form">
+          <label>Токен бота<input name="token" type="password" autocomplete="new-password" required placeholder="123456789:…"></label>
+          <button class="primary" type="submit">Подключить бота</button>
+        </form>
+        <div class="actions">
+          <button id="telegram-test" type="button" disabled>Отправить тестовое уведомление</button>
+          <button id="pair-again" type="button" disabled>Новая команда привязки</button>
+          <button id="disconnect-telegram" type="button" class="danger" disabled>Отключить</button>
+        </div>
+        <div id="pairing" hidden>
+          <p>Отправь команду боту в личном чате в течение 10 минут.</p>
+          <code id="pair-command"></code>
+          <button id="copy-pair" type="button">Скопировать</button>
+        </div>
+      </div>
+      <div class="card telegram-preview">
+        <h2>Пример уведомления</h2>
+        <div class="telegram-bubble">
+          <strong class="sample-caption">🚘 Новое объявление</strong>
+          <b>Ford Focus III</b>
+          <strong class="sample-price">1 290 000 ₽</strong>
+          <div class="sample-details">🛣 2019 г. · 48 200 км<br>📍 Самара</div>
+          <i>Авто.ру · «Ford до 50 000 км»</i>
+        </div>
+        <div class="sample-link">Открыть объявление <svg class="icon"><use href="#icon-arrow"/></svg></div>
+      </div>
+    </div>
+    <div class="card settings-card retention">
+      <h2>Хранение данных</h2>
+      <p>Срок хранения деталей объявлений. Идентификаторы сохраняются для защиты от дублей.</p>
+      <form id="retention-form">
+        <label>Хранить детали, дней<input name="days" type="number" min="1" max="3650" required value="30"></label>
+        <button type="submit">Сохранить</button>
+      </form>
+    </div>
+  </section>
+</main>
+</body>
+</html>

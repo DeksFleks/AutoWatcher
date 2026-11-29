@@ -1,127 +1,187 @@
 package dev.autowatcher.source.http;
 
-import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.autowatcher.listing.domain.CarListing;
 import dev.autowatcher.search.domain.SourceType;
-import dev.autowatcher.source.api.*;
+import dev.autowatcher.source.api.SearchPage;
+import dev.autowatcher.source.api.SourceException;
+import java.io.IOException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Instant;
-import java.util.*;
-import java.util.regex.*;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 import org.jsoup.Jsoup;
-import org.jsoup.nodes.*;
+import org.jsoup.nodes.Element;
 import org.springframework.stereotype.Component;
+import static dev.autowatcher.source.http.ListingFields.*;
 
-/** Parses public HTML/JSON-LD only; never supplies invented values for absent attributes. */
 @Component
 public class ListingPageParser {
+    private static final Pattern EXTERNAL_ID = Pattern.compile("(?:_|/)([0-9]{5,})(?:-[a-zA-Z0-9]+)?/?$");
+    private static final Set<String> VEHICLES = Set.of("Car", "Vehicle", "Product");
+
     private final ObjectMapper json;
-    public ListingPageParser(ObjectMapper json) { this.json=json; }
+
+    public ListingPageParser(ObjectMapper json) { this.json = json; }
+
     public SearchPage parse(String html, URI pageUrl, SourceType type) {
-        Document doc=Jsoup.parse(html,pageUrl.toString());
-        LinkedHashMap<String,CarListing> found=new LinkedHashMap<>();
-        for(Element script:doc.select("script[type=application/ld+json]")) {
-            try { visit(json.readTree(script.data()),pageUrl,type,found); }
-            catch(java.io.IOException ignored) { /* Other metadata scripts may be malformed. */ }
-        }
-        String selector=type==SourceType.AVITO ? "[data-marker=item]" : ".ListingItem";
-        for(Element card:doc.select(selector)) {
-            Element link=card.selectFirst(type==SourceType.AVITO ? "a[data-marker=item-title]" : "a.ListingItemTitle__link");
-            if(link==null) continue;
-            URI url=safeResolve(pageUrl,link.attr("href"),type);
-            if(url==null) continue;
-            String title=link.text().strip();
-            Element price=card.selectFirst(type==SourceType.AVITO ? "[itemprop=price]" : ".ListingItemPrice__content");
-            Long value=price==null ? null : digits(price.hasAttr("content")?price.attr("content"):price.text());
-            String details=card.text();
-            Integer year=year(details);
-            Integer mileage=null;
-            Matcher km=Pattern.compile("([0-9][0-9\\s\\u00a0]*)\\s*км",Pattern.CASE_INSENSITIVE).matcher(details);
-            if(km.find()) mileage=integer(digits(km.group(1)));
-            String brand=null,model=null;
-            // Titles are presentation text, not a reliable structured brand/model field.
-            found.putIfAbsent(url.toString(),new CarListing(type,externalId(url),url,title,brand,model,
-                year,value,mileage,null,Instant.now()));
-        }
-        if(found.isEmpty()) {
-            String text=doc.text().toLowerCase(Locale.ROOT);
-            if(!text.contains("ничего не найдено") && !text.contains("объявлений не найдено")
-                    && !text.contains("нет объявлений"))
-                throw new SourceException("MARKUP_CHANGED: объявления не распознаны; проверь доступность и разметку");
-        }
-        Element next=doc.selectFirst("a[rel=next], a[data-marker=pagination-button/next], a.ListingPagination__next");
-        URI nextUrl=null;
-        if(next!=null) {
+        var doc = Jsoup.parse(html, pageUrl.toString());
+        Map<String, CarListing> found = new LinkedHashMap<>();
+        for (Element script : doc.select("script[type=application/ld+json]")) {
             try {
-                String href=next.attr("href");
-                URI candidate=href.startsWith("?")?URI.create(pageUrl.toString().split("\\?",2)[0]+href):pageUrl.resolve(href);
-                PublicPageClient.validateHost(candidate);
-                if(candidate.getHost().equals(pageUrl.getHost())) nextUrl=candidate;
-            } catch(RuntimeException ignored) { }
+                visit(json.readTree(script.data()), pageUrl, type, found);
+            } catch (IOException ignored) { /* A malformed metadata block need not invalidate the HTML cards. */ }
         }
-        return new SearchPage(List.copyOf(found.values()),nextUrl==null?null:nextUrl.toString());
-    }
-    private void visit(JsonNode node, URI base, SourceType type, Map<String,CarListing> found) {
-        if(node==null) return;
-        if(node.isArray()) { node.forEach(n->visit(n,base,type,found)); return; }
-        if(!node.isObject()) return;
-        String kind=node.path("@type").asText();
-        if(Set.of("Car","Vehicle","Product").contains(kind) && node.has("offers")) {
-            URI url=safeResolve(base,node.path("url").asText(node.path("offers").path("url").asText("")),type);
-            String title=node.path("name").asText("");
-            if(url!=null && !title.isBlank()) {
-                JsonNode offer=node.path("offers"); if(offer.isArray()) offer=offer.path(0);
-                String currency=offer.path("priceCurrency").asText("RUB");
-                Long price="RUB".equalsIgnoreCase(currency)?money(offer.path("price").asText()):null;
-                String brand=scalar(node.path("brand"));
-                String model=scalar(node.path("model"));
-                Integer year=year(node.path("vehicleModelDate").asText(node.path("productionDate").asText("")));
-                JsonNode mileage=node.path("mileageFromOdometer");
-                Integer km=null;
-                String unit=mileage.path("unitCode").asText("KMT");
-                if(unit.equals("KMT")||unit.equals("km")) km=integer(digits(mileage.path("value").asText()));
-                String region=node.path("offers").path("availableAtOrFrom").path("address")
-                    .path("addressLocality").asText(null);
-                found.put(url.toString(),new CarListing(type,externalId(url),url,title,brand,model,year,price,km,region,Instant.now()));
+
+        String cards = type == SourceType.AVITO
+            ? "[data-marker=item]" : ".ListingItem, [data-seo=listing-item]";
+        for (Element card : doc.select(cards)) {
+            CarListing listing = parseCard(card, pageUrl, type);
+            if (listing != null) {
+                found.merge(listing.externalId(), listing, ListingPageParser::fillMissing);
             }
         }
-        node.elements().forEachRemaining(n->{ if(n.isContainerNode()) visit(n,base,type,found); });
+
+        if (found.isEmpty()) {
+            String text = doc.text().toLowerCase(Locale.ROOT);
+            if (text.contains("сайт не предназначен для вашего региона")) {
+                throw new SourceException("REGION_RESTRICTED: площадка ограничила доступ из этого региона");
+            }
+            if (!text.contains("ничего не найдено") && !text.contains("объявлений не найдено")
+                    && !text.contains("нет объявлений")) {
+                throw new SourceException("MARKUP_CHANGED: объявления не распознаны. Проверь страницу площадки.");
+            }
+        }
+
+        String next = ListingPagination.next(doc, pageUrl, type == SourceType.AVITO ? "p" : "page");
+        return new SearchPage(List.copyOf(found.values()), next);
     }
-    private String scalar(JsonNode node) {
-        String value=node.isTextual()?node.asText():node.path("name").asText(null);
-        return value==null||value.isBlank()?null:value;
+
+    private CarListing parseCard(Element card, URI base, SourceType type) {
+        boolean avito = type == SourceType.AVITO;
+        Element heading = avito ? card.selectFirst("[data-marker=item-title]") : null;
+        Element link = avito ? avitoLink(card, heading)
+            : card.selectFirst("a.ListingItemTitle__link[href], a[data-seo=listing-item-title][href], a[href*=/sale/]");
+        if (link == null) return null;
+        URI url = safeResolve(base, link.attr("href"), type);
+        if (url == null) return null;
+        String title = cardText(heading == null ? link : heading);
+        if (title.isBlank()) title = link.attr("title").strip();
+        if (title.isBlank()) return null;
+
+        Element price = card.selectFirst(avito
+            ? "[itemprop=price], [data-marker=item-price]" : ".ListingItemPrice__content, [class*=ListingItemUniversalPrice__title-]");
+        Long rubles = longNumber(elementValue(price));
+        Element yearElement = card.selectFirst("[itemprop=vehicleModelDate], [itemprop=productionDate], [data-marker=item-year], "
+            + "[class*=ListingItem__year], [class*=ListingItemYear]");
+        Integer year = yearElement == null ? year(title) : year(elementValue(yearElement));
+        Element odometer = card.selectFirst("[itemprop=mileageFromOdometer] [itemprop=value], "
+            + "[itemprop=mileageFromOdometer][content], [data-marker=item-mileage], "
+            + "[class*=ListingItem__kmAge], [class*=ListingItemKmAge]");
+        Integer km = odometer == null ? mileage(cardText(card)) : first(mileage(elementValue(odometer)),
+            intNumber(elementValue(odometer)));
+
+        String brand = elementValue(card.selectFirst("[itemprop=brand] [itemprop=name], [itemprop=brand]"));
+        String model = elementValue(card.selectFirst("[itemprop=model] [itemprop=name], [itemprop=model]"));
+        if (!avito) {
+            // Auto.ru uses brand/model slugs on canonical sale URLs.
+            String[] parts = url.getPath().split("/");
+            if (parts.length >= 7 && parts[3].equals("sale")) {
+                brand = first(brand, parts[4].replace('_', ' '));
+                model = first(model, parts[5].replace('_', ' '));
+            }
+        }
+        String region = elementValue(card.selectFirst(avito
+            ? "[itemprop=addressLocality], [data-marker=item-address]"
+            : "[itemprop=addressLocality], .MetroListPlace__regionName"));
+
+        return new CarListing(type, externalId(url), url, title, brand, model, year, rubles, km, region, Instant.now());
     }
-    private URI safeResolve(URI base,String value,SourceType type) {
-        if(value==null||value.isBlank()) return null;
+
+    private Element avitoLink(Element card, Element title) {
+        if (title != null) {
+            Element enclosing = title.closest("a[href]");
+            if (enclosing != null && card.getAllElements().contains(enclosing)) return enclosing;
+            Element nested = title.selectFirst("a[href]");
+            if (nested != null) return nested;
+        }
+        return card.selectFirst("a[itemprop=url][href]");
+    }
+
+    private void visit(JsonNode node, URI base, SourceType type, Map<String, CarListing> found) {
+        if (node == null) return;
+        if (node.isObject() && node.has("offers")) {
+            JsonNode kind = node.path("@type");
+            if (VEHICLES.contains(kind.asText()) || kind.isArray() && java.util.stream.StreamSupport
+                    .stream(kind.spliterator(), false).anyMatch(value -> VEHICLES.contains(value.asText()))) {
+                CarListing listing = structuredListing(node, base, type);
+                if (listing != null) found.merge(listing.externalId(), listing, ListingPageParser::fillMissing);
+            }
+        }
+        if (node.isContainerNode()) node.forEach(child -> visit(child, base, type, found));
+    }
+
+    private CarListing structuredListing(JsonNode node, URI base, SourceType type) {
+        JsonNode offer = node.path("offers");
+        if (offer.isArray()) offer = offer.path(0);
+        URI url = safeResolve(base, node.path("url").asText(offer.path("url").asText("")), type);
+        String title = node.path("name").asText("").strip();
+        if (url == null || title.isBlank()) return null;
+
+        String currency = offer.path("priceCurrency").asText("RUB").toUpperCase(Locale.ROOT);
+        Long price = Set.of("RUB", "RUR").contains(currency) ? longNumber(offer.path("price").asText()) : null;
+        JsonNode mileage = node.path("mileageFromOdometer");
+        String unit = mileage.path("unitCode").asText(mileage.path("unitText").asText("KMT")).toLowerCase(Locale.ROOT);
+        Integer km = Set.of("kmt", "km", "км").contains(unit) ? intNumber(mileage.path("value").asText()) : null;
+        String region = scalar(offer.path("availableAtOrFrom").path("address").path("addressLocality"));
+        return new CarListing(type, externalId(url), url, title, scalar(node.path("brand")), scalar(node.path("model")),
+            year(node.path("vehicleModelDate").asText(node.path("productionDate").asText(""))),
+            price, km, region, Instant.now());
+    }
+
+    private static CarListing fillMissing(CarListing primary, CarListing fallback) {
+        return new CarListing(primary.source(), primary.externalId(), primary.url(), primary.title(),
+            first(primary.brand(), fallback.brand()), first(primary.model(), fallback.model()),
+            first(primary.year(), fallback.year()), first(primary.price(), fallback.price()),
+            first(primary.mileage(), fallback.mileage()), first(primary.region(), fallback.region()), primary.observedAt());
+    }
+
+    private static <T> T first(T value, T fallback) { return value == null ? fallback : value; }
+
+    private static String elementValue(Element element) {
+        if (element == null) return null;
+        String value = (element.hasAttr("content") ? element.attr("content") : element.text()).strip();
+        return value.isBlank() ? null : value;
+    }
+
+    private static String scalar(JsonNode node) {
+        String value = (node.isTextual() ? node.asText() : node.path("name").asText("")).strip();
+        return value.isBlank() ? null : value;
+    }
+
+    private static URI safeResolve(URI base, String value, SourceType type) {
+        if (value.isBlank()) return null;
         try {
-            URI url=base.resolve(value);
+            URI url = base.resolve(value);
             PublicPageClient.validateHost(url);
-            boolean avito=url.getHost().endsWith("avito.ru");
-            if((type==SourceType.AVITO)!=avito) return null;
-            return new URI(url.getScheme(),null,url.getHost(),-1,url.getPath(),null,null);
-        } catch(Exception e) { return null; }
+            if (type == SourceType.AVITO && !url.getHost().endsWith("avito.ru")
+                    || type == SourceType.AUTO_RU && !url.getHost().endsWith("auto.ru")) return null;
+            if (url.getPath().isBlank() || url.getPath().equals("/")) return null;
+            return new URI(url.getScheme(), null, url.getHost(), -1, url.getPath(), null, null);
+        } catch (IllegalArgumentException | SourceException | URISyntaxException e) {
+            return null;
+        }
     }
-    private String externalId(URI uri) {
-        Matcher matcher=Pattern.compile("(?:_|/)([0-9]{5,})(?:-[a-zA-Z0-9]+)?/?$").matcher(uri.getPath());
-        return matcher.find()?matcher.group(1):uri.getPath();
+
+    private static String externalId(URI uri) {
+        var matcher = EXTERNAL_ID.matcher(uri.getPath());
+        return matcher.find() ? matcher.group(1) : uri.getPath();
     }
-    private Long money(String text) {
-        try {
-            String value=text.replaceAll("[^0-9.,]","").replace(',','.');
-            return value.isEmpty()?null:new java.math.BigDecimal(value).longValueExact();
-        } catch(ArithmeticException|NumberFormatException e) { return null; }
-    }
-    private Long digits(String text) {
-        if(text==null || text.isBlank()) return null;
-        String value=text.replaceAll("[^0-9]","");
-        if(value.isEmpty()) return null;
-        try{return Long.valueOf(value);}catch(NumberFormatException e){return null;}
-    }
-    private Integer integer(Long number) {
-        return number==null||number>Integer.MAX_VALUE?null:number.intValue();
-    }
-    private Integer year(String text) {
-        Matcher matcher=Pattern.compile("\\b(19[5-9][0-9]|20[0-9]{2})\\b").matcher(text);
-        return matcher.find()?Integer.valueOf(matcher.group(1)):null;
-    }
+
 }

@@ -1,9 +1,15 @@
 package dev.autowatcher.monitoring.application;
 
 import dev.autowatcher.search.application.SearchProfileService;
+import dev.autowatcher.search.domain.SearchProfile;
 import dev.autowatcher.search.domain.SourceType;
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -49,13 +55,37 @@ public class ProfileMonitoringService {
             ON CONFLICT(profile_id) DO NOTHING
             """, id.toString(),Instant.now().toString());
     }
-    public URI searchUrl(UUID id, SourceType type) {
-        if (type == SourceType.FAKE) return null;
+    public Map<SourceType, URI> sourceLinks(UUID id) {
+        var profile = profiles.findById(id);
         var config = get(id);
-        String value = type == SourceType.AVITO ? config.avitoUrl() : config.autoRuUrl();
-        if (value == null) value = type == SourceType.AVITO
-            ? "https://www.avito.ru/rossiya/avtomobili" : "https://auto.ru/cars/used/";
-        return URI.create(value);
+        Map<SourceType, URI> links = new LinkedHashMap<>();
+        for (SourceType type : profile.sources().stream().sorted().toList()) {
+            URI url = searchUrl(profile, config, type);
+            if (url != null) links.put(type, url);
+        }
+        return links;
+    }
+
+    public URI searchUrl(UUID id, SourceType type) {
+        return searchUrl(profiles.findById(id), get(id), type);
+    }
+
+    private URI searchUrl(SearchProfile profile, Configuration config, SourceType type) {
+        if (type != SourceType.AVITO && type != SourceType.AUTO_RU) return type.searchPage();
+        String url = type == SourceType.AVITO ? config.avitoUrl() : config.autoRuUrl();
+        if (url != null) return URI.create(url);
+        var criteria = profile.criteria();
+        String brand = criteria.brand() == null ? "" : criteria.brand().strip().toLowerCase(Locale.ROOT);
+        String model = criteria.model() == null ? "" : criteria.model().strip().toLowerCase(Locale.ROOT);
+        String query = (brand + " " + model).strip();
+        if (query.isEmpty()) return type.searchPage();
+        String encoded = URLEncoder.encode(query, StandardCharsets.UTF_8);
+        if (type == SourceType.AVITO) return URI.create(type.searchPage() + "?q=" + encoded);
+        if (brand.matches("[a-z0-9]+") && (model.isEmpty() || model.matches("[a-z0-9]+"))) {
+            String path = brand + "/" + (model.isEmpty() ? "" : model + "/");
+            return URI.create("https://auto.ru/cars/" + path + "all/");
+        }
+        return URI.create("https://auto.ru/cars/all/?query=" + encoded + "&from=searchline");
     }
     public static String validateUrl(String value, SourceType type) {
         if (value == null || value.isBlank()) return null;
@@ -69,6 +99,7 @@ public class ProfileMonitoringService {
         if (!"https".equalsIgnoreCase(uri.getScheme()) || !accepted || uri.getPort() != -1
                 || uri.getUserInfo() != null || uri.getFragment() != null)
             throw new IllegalArgumentException("Нужна HTTPS-ссылка поиска выбранной площадки");
-        return uri.toString();
+        return "https://" + host.toLowerCase(Locale.ROOT) + uri.getRawPath()
+            + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
     }
 }

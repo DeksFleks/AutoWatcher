@@ -24,7 +24,7 @@ public class ListingRetentionService {
             WHERE last_seen_at<? AND title<>'Archived listing'
             AND NOT EXISTS (
                 SELECT 1 FROM notification_outbox o
-                WHERE o.listing_id=listings.id AND o.status<>'DELIVERED'
+                WHERE o.listing_id=listings.id AND o.status NOT IN ('DELIVERED','SKIPPED')
             )
             """, cutoff.toString());
     }

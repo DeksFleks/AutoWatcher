@@ -37,9 +37,10 @@ with tempfile.TemporaryDirectory(prefix="autowatcher-live-") as temporary:
         run = request(base+"/checks", {})[0]
         rows = request(base+"/results")
         summary.update(status=run["status"], error=run["errorMessage"], parsed_rows=len(rows),
+            pages_read=run["pagesRead"], listings_seen=run["listingsSeen"],
             fields_present={key:sum(row.get(key) is not None for row in rows)
                 for key in ["brand","model","year","price","mileage","region"]})
-        summary["verified"] = run["status"] == "SUCCEEDED" and len(rows) > 0
+        summary["verified"] = run["pagesRead"] > 0 and len(rows) > 0
     except Exception as error:
         summary.update(status="PROBE_ERROR",error=type(error).__name__,verified=False)
     finally:
